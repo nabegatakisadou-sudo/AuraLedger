@@ -139,6 +139,9 @@ jobs:
           CT="$(dirname "$(dirname "$SDKM")")"
           [ -e "$ANDROID_HOME/cmdline-tools/latest" ] || ln -sfn "$CT" "$ANDROID_HOME/cmdline-tools/latest" 2>/dev/null || sudo ln -sfn "$CT" "$ANDROID_HOME/cmdline-tools/latest"
           { echo "ANDROID_HOME=$ANDROID_HOME"; echo "ANDROID_SDK_ROOT=$ANDROID_HOME"; } >> "$GITHUB_ENV"
+          [ -w "$ANDROID_HOME" ] || sudo chown -R "$(id -u):$(id -g)" "$ANDROID_HOME" || true
+          mkdir -p "$ANDROID_HOME/licenses" 2>/dev/null || sudo mkdir -p "$ANDROID_HOME/licenses"
+          printf '\n24333f8a63b6825ea9c5514f83c2829b004d1fee\n84831b9409646a918e30573bab4c9c91346d8abd\nd56f5187479451eabf01fb78af6dfcb131a6481e\n' | sudo tee -a "$ANDROID_HOME/licenses/android-sdk-license" > /dev/null
           yes | "$SDKM" --sdk_root="$ANDROID_HOME" --licenses > /dev/null || true
           "$SDKM" --sdk_root="$ANDROID_HOME" "platform-tools" "build-tools;34.0.0" "build-tools;35.0.0" "platforms;android-34" "platforms;android-35" > /dev/null
           echo "Android SDK siap di $ANDROID_HOME"
@@ -196,7 +199,7 @@ jobs:
             "isChromeOSOnly": false,
             "isMetaQuest": false,
             "fullScopeUrl": "https://${HOST}${SP}",
-            "minSdkVersion": 21
+            "minSdkVersion": 24
           }
           EOF
           python3 -m json.tool twa/twa-manifest.json > /dev/null
@@ -206,7 +209,23 @@ jobs:
         run: |
           bubblewrap update --skipVersionUpgrade
           chmod +x gradlew
-          ./gradlew --no-daemon --stacktrace assembleRelease
+          echo "JAVA_HOME=$JAVA_HOME | ANDROID_HOME=$ANDROID_HOME"; java -version 2>&1 | head -n1
+          set +e
+          ./gradlew --no-daemon --console=plain assembleRelease > gradle.log 2>&1
+          CODE=$?
+          set -e
+          tail -n 30 gradle.log
+          if [ "$CODE" -ne 0 ]; then
+            {
+              echo "### Gradle gagal (kode $CODE) - bagian penting log"
+              echo '```'
+              grep -n -E -A10 "What went wrong" gradle.log | head -n 45
+              grep -n -E "^(e: |error: |Caused by)" gradle.log | head -n 15
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            grep -E -A8 "What went wrong" gradle.log | head -n 14 | while IFS= read -r L; do echo "::error::${L:0:280}"; done
+            exit "$CODE"
+          fi
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -n1)
           UNSIGNED=$(find app/build/outputs/apk/release -name '*.apk' | head -n1)
           [ -n "$UNSIGNED" ] || { echo "::error::APK hasil build tidak ditemukan di app/build/outputs/apk/release"; exit 1; }
